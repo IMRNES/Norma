@@ -238,6 +238,7 @@ func parseAnthropicResponse(raw []byte) (Message, string, Usage, error) {
 func parseAnthropicFrame(data string) (StreamEvent, bool, error) {
 	var f struct {
 		Type         string `json:"type"`
+		Index        int    `json:"index"`
 		ContentBlock struct {
 			Type string `json:"type"`
 			ID   string `json:"id"`
@@ -283,11 +284,16 @@ func parseAnthropicFrame(data string) (StreamEvent, bool, error) {
 		}
 	case "content_block_start":
 		if f.ContentBlock.Type == "tool_use" {
-			return StreamEvent{Type: SEToolUseStart, ToolID: f.ContentBlock.ID, ToolName: f.ContentBlock.Name}, true, nil
+			return StreamEvent{Type: SEToolUseStart, ToolID: f.ContentBlock.ID, ToolName: f.ContentBlock.Name, ToolIndex: f.Index}, true, nil
 		}
 		if f.ContentBlock.Type == "redacted_thinking" {
 			return StreamEvent{Type: SERedactedThinking, Text: f.ContentBlock.Data}, true, nil
 		}
+	case "content_block_stop":
+		// Anthropic opens every parallel tool_use block before streaming any of
+		// their arguments, so the consumer needs this per-block end signal to
+		// know which call's arguments are complete.
+		return StreamEvent{Type: SEToolUseStop, ToolIndex: f.Index}, true, nil
 	case "content_block_delta":
 		switch f.Delta.Type {
 		case "text_delta":
@@ -297,7 +303,7 @@ func parseAnthropicFrame(data string) (StreamEvent, bool, error) {
 		case "signature_delta":
 			return StreamEvent{Type: SEThinkingSignature, Text: f.Delta.Signature}, true, nil
 		case "input_json_delta":
-			return StreamEvent{Type: SEToolInputJSON, Text: f.Delta.PartialJSON}, true, nil
+			return StreamEvent{Type: SEToolInputJSON, Text: f.Delta.PartialJSON, ToolIndex: f.Index}, true, nil
 		}
 	case "message_delta":
 		ev := StreamEvent{Type: SEMessageDelta, StopReason: f.Delta.StopReason}

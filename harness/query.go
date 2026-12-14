@@ -824,25 +824,58 @@ func (l *loop) streamAndExecute(schemas []llm.ToolSchema) (asst llm.Message, exe
 	exec = newStreamExec(l)
 	acc := llm.NewAccumulator()
 
-	var building bool
-	var curID, curName string
-	var curInput strings.Builder
-	finalizeTool := func() bool { // false = consumer stopped
-		if !building {
-			return true
-		}
-		building = false
-		raw := strings.TrimSpace(curInput.String())
-		curInput.Reset()
+	// Anthropic opens every parallel tool_use block before streaming any of their
+	// arguments (START idx=1, START idx=2, DELTA idx=1, STOP idx=1, DELTA idx=2,
+	// STOP idx=2), so arguments must be buffered per block index and a block
+	// dispatched on its own end. The previous single-buffer scheme routed every
+	// delta to whichever start came last: block 0 lost its arguments entirely
+	// (dispatched as "{}" → "missing required property") and block 1 received
+	// both calls' JSON concatenated ("{...}{...}" → "invalid character '{'
+	// after top-level value"). Those were the two dominant production tool
+	// errors.
+	type toolBlock struct {
+		idx      int
+		id, name string
+		buf      strings.Builder
+		closed   bool
+	}
+	var open []*toolBlock // in the order the blocks were opened
+	byIdx := map[int]*toolBlock{}
+	var last *toolBlock // most recently opened block, for index-less adapters
+
+	// dispatch sends the block to the consumer and the streaming executor.
+	dispatch := func(b *toolBlock) bool {
+		raw := strings.TrimSpace(b.buf.String())
 		if raw == "" || !jsonValid(raw) {
 			raw = "{}"
 		}
-		block := llm.ContentBlock{Type: llm.BlockToolUse, ID: curID, Name: curName, Input: []byte(raw)}
+		block := llm.ContentBlock{Type: llm.BlockToolUse, ID: b.id, Name: b.name, Input: []byte(raw)}
 		if !l.emit(Event{Kind: KindToolUse, ToolUse: &block}) {
 			return false
 		}
 		exec.add(block)
 		return exec.drain()
+	}
+	// flush dispatches from the head of the open list while it is complete, so
+	// tools still execute in the order the model called them.
+	flush := func() bool {
+		for len(open) > 0 && open[0].closed {
+			b := open[0]
+			open = open[1:]
+			// Only drop the index entry if it still names THIS block. An
+			// index-less adapter reuses index 0, so a later block can already
+			// have taken that slot; deleting unconditionally would unregister it.
+			if byIdx[b.idx] == b {
+				delete(byIdx, b.idx)
+			}
+			if last == b {
+				last = nil
+			}
+			if !dispatch(b) {
+				return false
+			}
+		}
+		return true
 	}
 
 	for ev, e := range l.deps.CallModel(l.ctx, req) {
@@ -850,25 +883,49 @@ func (l *loop) streamAndExecute(schemas []llm.ToolSchema) (asst llm.Message, exe
 			err = e
 			break
 		}
-		// Events that belong INSIDE a tool_use block must not reach
-		// finalizeTool below — that dispatches the tool and clears `building`,
-		// so any argument delta still to come would be dropped on the floor
-		// (curInput.WriteString is gated on `building`) and the tool would run
-		// with raw == "{}" while acc.Message() records the real arguments.
-		// SEToolUseSignature trails the arguments in Gemini's current framing,
-		// but a gateway is free to attach extra_content to the chunk that only
-		// declares id/name — so route it to the accumulator, not the boundary.
-		if ev.Type == llm.SEToolInputJSON || ev.Type == llm.SEToolUseSignature {
-			if building && ev.Type == llm.SEToolInputJSON {
-				curInput.WriteString(ev.Text)
-			}
-			acc.Add(ev)
-			continue
-		}
-		if !finalizeTool() {
-			return asst, exec, "", nil, true, false
-		}
 		switch ev.Type {
+		case llm.SEToolInputJSON:
+			// Append to the block the fragment belongs to. Adapters that do not
+			// carry an index (the Responses API) leave it 0, so fall back to the
+			// block in flight — the previous behaviour, preserved exactly.
+			b, ok := byIdx[ev.ToolIndex]
+			if !ok {
+				b = last
+			}
+			if b != nil && !b.closed {
+				b.buf.WriteString(ev.Text)
+			}
+		case llm.SEToolUseStop:
+			// End of a block's arguments: close it and dispatch whatever is now
+			// complete from the head. Anthropic carries the block index; the
+			// Responses API does not (it opens one item at a time), so an
+			// unindexed stop closes the block in flight.
+			if b, ok := byIdx[ev.ToolIndex]; ok {
+				b.closed = true
+			} else if last != nil {
+				last.closed = true
+			}
+			if !flush() {
+				return asst, exec, "", nil, true, false
+			}
+		case llm.SEToolUseStart:
+			// An index-less adapter reuses index 0 for every call (the Responses
+			// API), so a new start means the block in flight is complete — that
+			// was the only signal available before per-block stops existed.
+			// Adapters that carry a real index (Anthropic, OpenAI) open parallel
+			// blocks up front, so their previous block must stay open.
+			if prev, ok := byIdx[ev.ToolIndex]; ok && !prev.closed {
+				if ev.ToolIndex == 0 && last == prev {
+					prev.closed = true
+				}
+			}
+			b := &toolBlock{idx: ev.ToolIndex, id: ev.ToolID, name: ev.ToolName}
+			byIdx[ev.ToolIndex] = b
+			open = append(open, b)
+			last = b
+			if !flush() {
+				return asst, exec, "", nil, true, false
+			}
 		case llm.SETextDelta:
 			if ev.Text != "" && !l.emit(Event{Kind: KindText, Text: ev.Text}) {
 				return asst, exec, "", nil, true, false
@@ -877,12 +934,15 @@ func (l *loop) streamAndExecute(schemas []llm.ToolSchema) (asst llm.Message, exe
 			if ev.Text != "" && !l.emit(Event{Kind: KindThinking, Text: ev.Text}) {
 				return asst, exec, "", nil, true, false
 			}
-		case llm.SEToolUseStart:
-			curID, curName, building = ev.ToolID, ev.ToolName, true
 		}
 		acc.Add(ev)
 	}
-	if !finalizeTool() {
+	// Close anything still open (a stream that ended without a stop event) and
+	// dispatch the remainder in call order.
+	for _, b := range open {
+		b.closed = true
+	}
+	if !flush() {
 		return asst, exec, "", nil, true, false
 	}
 	l.usage.Add(acc.Usage)

@@ -225,6 +225,15 @@ func parseResponsesFrame(event, data string) (StreamEvent, bool, error) {
 		if f.Delta != "" {
 			return StreamEvent{Type: SEToolInputJSON, Text: f.Delta}, true, nil
 		}
+	case "response.output_item.done":
+		// End of a function_call item's arguments. The Responses API opens one
+		// item at a time, so without this the consumer cannot tell a finished
+		// call from one still to come and would defer every dispatch to the end
+		// of the stream. Index is not carried by this format; the consumer's
+		// index-less fallback resolves it to the block in flight.
+		if f.Item.Type == "function_call" {
+			return StreamEvent{Type: SEToolUseStop}, true, nil
+		}
 	case "response.completed", "response.incomplete":
 		ev := StreamEvent{Type: SEMessageDelta, StopReason: "end_turn"}
 		if f.Response.IncompleteDetails != nil && f.Response.IncompleteDetails.Reason == "max_output_tokens" {

@@ -1,0 +1,79 @@
+data: {"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}
+data: {"type":"content_block_stop","index":0}
+data: {"type":"content_block_start","index":1,"content_block":{"type":"text","text":""}}
+data: {"type":"content_block_stop","index":1}
+data: {"type":"content_block_start","index":2,"content_block":{"type":"tool_use","id":"call-cc611d67-04dd-4a92-96a7-5fb27ce9ce29","name":"get_finding_traffic","input":{}}}
+data: {"type":"content_block_start","index":3,"content_block":{"type":"tool_use","id":"call-627c8dfb-09f3-40c1-8dd6-bf9185f17240","name":"get_finding_traffic","input":{}}}
+data: {"type":"content_block_start","index":4,"content_block":{"type":"tool_use","id":"call-2a03c3cc-cd5a-49c2-999d-611c3fdc1e2c","name":"get_finding_traffic","input":{}}}
+data: {"type":"content_block_delta","index":2,"delta":{"type":"input_json_delta","partial_json":"{\"finding_id\":\"25217\"}"}}
+data: {"type":"content_block_stop","index":2}
+data: {"type":"content_block_delta","index":3,"delta":{"type":"input_json_delta","partial_json":"{\"finding_id\":\"24098\"}"}}
+data: {"type":"content_block_stop","index":3}
+data: {"type":"content_block_delta","index":4,"delta":{"type":"input_json_delta","partial_json":"{\"finding_id\":\"23682\"}"}}
+data: {"type":"content_block_stop","index":4}
+data: {"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"input_tokens":47273,"output_tokens":7529,"estimated":true}}
+data: {"type":"message_stop"}
+@@RECORD@@
+data: {"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}
+data: {"type":"content_block_stop","index":0}
+data: {"type":"content_block_start","index":1,"content_block":{"type":"text","text":""}}
+data: {"type":"content_block_stop","index":1}
+data: {"type":"content_block_start","index":2,"content_block":{"type":"tool_use","id":"call-b2032d38-179d-473b-a22c-d852e8937e45","name":"list_untested_assets","input":{}}}
+data: {"type":"content_block_start","index":3,"content_block":{"type":"tool_use","id":"call-fa29022c-5044-4edb-b075-6d5b73704b97","name":"list_goals","input":{}}}
+data: {"type":"content_block_start","index":4,"content_block":{"type":"tool_use","id":"call-574d7769-9a15-49d2-94dc-18cd6a94ad87","name":"add_intent","input":{}}}
+data: {"type":"content_block_delta","index":2,"delta":{"type":"input_json_delta","partial_json":"{\"page\":1,\"page_size\":10}"}}
+data: {"type":"content_block_stop","index":2}
+data: {"type":"content_block_delta","index":3,"delta":{"type":"input_json_delta","partial_json":"{\"state\":\"open\",\"limit\":100}"}}
+data: {"type":"content_block_stop","index":3}
+data: {"type":"content_block_delta","index":4,"delta":{"type":"input_json_delta","partial_json":"{\"intents\":[{\"summary\":\"Identify the 2 untested scope assets (coverage 57/59) via list_untested_assets, then probe each for exposed endpoints or information disclosure beyond the SPA catch-all shell \u2014 serves goal #24115\",\"asset_ids\":[],\"parent_ids\":[],\"priority\":7}]}"}}
+data: {"type":"content_block_stop","index":4}
+data: {"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"input_tokens":28996,"output_tokens":10334,"estimated":true}}
+data: {"type":"message_stop"}
+@@RECORD@@
+data: {"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}
+data: {"type":"content_block_stop","index":0}
+data: {"type":"content_block_start","index":1,"content_block":{"type":"text","text":""}}
+data: {"type":"content_block_stop","index":1}
+data: {"type":"content_block_start","index":2,"content_block":{"type":"tool_use","id":"call-64a93101-e132-48e8-a651-9700aa072f1c","name":"node_detail","input":{}}}
+data: {"type":"content_block_start","index":3,"content_block":{"type":"tool_use","id":"call-493f4654-7511-4adc-865e-7896511a316e","name":"list_goals","input":{}}}
+data: {"type":"content_block_delta","index":2,"delta":{"type":"input_json_delta","partial_json":"{\"id\":25217}"}}
+data: {"type":"content_block_stop","index":2}
+data: {"type":"content_block_delta","index":3,"delta":{"type":"input_json_delta","partial_json":"{\"state\":\"open\"}"}}
+data: {"type":"content_block_stop","index":3}
+data: {"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"input_tokens":47273,"output_tokens":5351,"estimated":true}}
+data: {"type":"message_stop"}
+@@RECORD@@
+data: {"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}
+data: {"type":"content_block_stop","index":0}
+data: {"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"call-2df7b439-1456-4276-a94c-af82b830a6d0","name":"list_untested_assets","input":{}}}
+data: {"type":"content_block_start","index":2,"content_block":{"type":"tool_use","id":"call-2d3ddf5d-1028-45cb-80d6-31a7e66e221f","name":"list_goals","input":{}}}
+data: {"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{\"page\":1,\"page_size\":50}"}}
+data: {"type":"content_block_stop","index":1}
+data: {"type":"content_block_delta","index":2,"delta":{"type":"input_json_delta","partial_json":"{\"limit\":10}"}}
+data: {"type":"content_block_stop","index":2}
+data: {"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"input_tokens":29150,"output_tokens":18263,"estimated":true}}
+data: {"type":"message_stop"}
+@@RECORD@@
+data: {"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}
+data: {"type":"content_block_stop","index":0}
+data: {"type":"content_block_start","index":1,"content_block":{"type":"text","text":""}}
+data: {"type":"content_block_stop","index":1}
+data: {"type":"content_block_start","index":2,"content_block":{"type":"tool_use","id":"call-062c5ad9-310e-4454-a490-f0a6dc533047","name":"list_untested_assets","input":{}}}
+data: {"type":"content_block_start","index":3,"content_block":{"type":"tool_use","id":"call-e11f9733-8c30-4f44-b34c-c5a5d676af22","name":"list_goals","input":{}}}
+data: {"type":"content_block_delta","index":2,"delta":{"type":"input_json_delta","partial_json":"{\"page_size\":50}"}}
+data: {"type":"content_block_stop","index":2}
+data: {"type":"content_block_delta","index":3,"delta":{"type":"input_json_delta","partial_json":"{\"limit\":100,\"state\":\"open\"}"}}
+data: {"type":"content_block_stop","index":3}
+data: {"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"input_tokens":29120,"output_tokens":5443,"estimated":true}}
+data: {"type":"message_stop"}
+@@RECORD@@
+data: {"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}
+data: {"type":"content_block_stop","index":0}
+data: {"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"call-dc8a04e5-ce75-4d6f-92af-3c0e5398c0de","name":"list_untested_assets","input":{}}}
+data: {"type":"content_block_start","index":2,"content_block":{"type":"tool_use","id":"call-2924ce22-8f55-47fe-a262-8eccef4b21d4","name":"add_intent","input":{}}}
+data: {"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{\"page\":1,\"page_size\":20}"}}
+data: {"type":"content_block_stop","index":1}
+data: {"type":"content_block_delta","index":2,"delta":{"type":"input_json_delta","partial_json":"{\"intents\":[{\"summary\":\"stag.siparu.awgmarket.com: close remaining coverage gap \u2014 probe the 2 untested in-scope assets (57/59 tested, 96.6%) and test each surface for valid security findings, serving goal #24115\",\"asset_ids\":[],\"parent_ids\":[],\"priority\":7}]}"}}
+data: {"type":"content_block_stop","index":2}
+data: {"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"input_tokens":29120,"output_tokens":12466,"estimated":true}}
+data: {"type":"message_stop"}

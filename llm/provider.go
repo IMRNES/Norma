@@ -22,6 +22,12 @@ const (
 	SEThinkingSignature StreamEventType = "thinking_signature"
 	SEToolUseStart      StreamEventType = "tool_use_start"
 	SEToolInputJSON     StreamEventType = "tool_input_delta"
+	// SEToolUseStop marks the end of a tool_use block's argument stream. Only
+	// adapters whose wire format opens every parallel block before streaming any
+	// of their arguments (Anthropic) need to emit it: without a per-block end
+	// signal the consumer cannot tell a finished call from one still to come.
+	// ToolIndex identifies the block.
+	SEToolUseStop StreamEventType = "tool_use_stop"
 	// SEToolUseSignature carries Gemini's thought_signature for the current
 	// tool_use block (see ContentBlock.ThoughtSignature). Mirrors
 	// SEThinkingSignature's role for thinking blocks; emitted only by the

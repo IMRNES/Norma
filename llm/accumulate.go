@@ -67,7 +67,18 @@ func (a *Accumulator) Add(ev StreamEvent) {
 		}
 		a.toolPos[ev.ToolIndex] = len(a.toolSigs) - 1
 	case SEToolInputJSON:
-		if n := len(a.toolInputs); n > 0 {
+		// Route by the block the fragment belongs to. Anthropic opens every
+		// parallel tool_use block before streaming any of their arguments, so
+		// "the most recent block" is the wrong target: it concatenates two
+		// calls' arguments into one string ("{...}{...}") and leaves the other
+		// empty. Adapters that do not carry an index (the Responses API) keep
+		// toolPos[0] pointing at the block in flight, so the fallback preserves
+		// their previous behaviour exactly.
+		if pos, ok := a.toolPos[ev.ToolIndex]; ok {
+			if pos >= 0 && pos < len(a.toolInputs) {
+				a.toolInputs[pos].WriteString(ev.Text)
+			}
+		} else if n := len(a.toolInputs); n > 0 {
 			a.toolInputs[n-1].WriteString(ev.Text)
 		}
 	case SEToolUseSignature:
@@ -79,6 +90,9 @@ func (a *Accumulator) Add(ev StreamEvent) {
 		} else if n := len(a.toolSigs); n > 0 {
 			a.toolSigs[n-1] = ev.Text
 		}
+	case SEToolUseStop:
+		// End of a tool_use block's arguments. Nothing to accumulate: the block
+		// is already in a.blocks and its input is written by SEToolInputJSON.
 	case SEMessageDelta:
 		if ev.StopReason != "" {
 			a.StopReason = ev.StopReason
