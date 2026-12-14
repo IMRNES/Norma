@@ -9,6 +9,10 @@ that range were not all documented in full at the time.
 
 ## [Unreleased]
 
+### Fixed
+
+- **A stop for a thinking or text block closed the most recent tool call, and an argument fragment for a block that had not opened yet was written into another call's.** Two paths still let a call reach the executor with the wrong arguments, both found by review after the per-index routing above and both reproduced before being fixed. Anthropic emits `content_block_stop` for every block type, so a stop naming an index with no open tool block closed `last` — the newest tool block — and dispatched it with the arguments it had so far, usually none: the `missing required property` symptom. The stop now closes only a block it names. Separately, `parseOpenAIFrame` emits no start for a chunk carrying only `arguments`, so a fragment for an index whose block had not opened resolved to the newest open block and put one call's arguments on another's — the concatenation defect. Fragments are now held against their index and applied when the block starts. Both fallbacks were dead weight: an index-less adapter keys its block at index 0, so the lookup resolves without them. `llm.Accumulator` carried the same two shapes and is fixed the same way. Each fix has a test that fails without it (`harness/query.go`, `llm/accumulate.go`, `harness/parallel_tool_test.go`, `llm/accumulate_orphan_test.go`).
+
 ## [0.4.15] - 2026-12-14
 
 ### Fixed
