@@ -842,6 +842,11 @@ func (l *loop) streamAndExecute(schemas []llm.ToolSchema) (asst llm.Message, exe
 	var open []*toolBlock // in the order the blocks were opened
 	byIdx := map[int]*toolBlock{}
 	var last *toolBlock // most recently opened block, for index-less adapters
+	// orphan holds argument fragments that arrived before their block's start.
+	// The OpenAI parser emits no start for a chunk carrying only `arguments`,
+	// so without this the call would dispatch with none of them. They are
+	// applied when the start for that index arrives.
+	orphan := map[int]*strings.Builder{}
 
 	// dispatch sends the block to the consumer and the streaming executor.
 	dispatch := func(b *toolBlock) bool {
@@ -886,24 +891,30 @@ func (l *loop) streamAndExecute(schemas []llm.ToolSchema) (asst llm.Message, exe
 		switch ev.Type {
 		case llm.SEToolInputJSON:
 			// Append to the block the fragment belongs to. Adapters that do not
-			// carry an index (the Responses API) leave it 0, so fall back to the
-			// block in flight — the previous behaviour, preserved exactly.
-			b, ok := byIdx[ev.ToolIndex]
-			if !ok {
-				b = last
-			}
-			if b != nil && !b.closed {
+			// carry an index (the Responses API) leave it 0, and their block is
+			// keyed at 0, so the lookup resolves without a fallback. A fragment
+			// whose block is unknown or already dispatched is dropped: falling
+			// back to the newest open block would write one call's arguments
+			// into another's buffer.
+			if b := byIdx[ev.ToolIndex]; b != nil && !b.closed {
 				b.buf.WriteString(ev.Text)
+			} else if b == nil {
+				// No block for this index yet: buffer it against the start.
+				if orphan[ev.ToolIndex] == nil {
+					orphan[ev.ToolIndex] = &strings.Builder{}
+				}
+				orphan[ev.ToolIndex].WriteString(ev.Text)
 			}
 		case llm.SEToolUseStop:
 			// End of a block's arguments: close it and dispatch whatever is now
-			// complete from the head. Anthropic carries the block index; the
-			// Responses API does not (it opens one item at a time), so an
-			// unindexed stop closes the block in flight.
-			if b, ok := byIdx[ev.ToolIndex]; ok {
+			// complete from the head. Anthropic carries the block index, and
+			// emits a stop for thinking and text blocks too, so only an index
+			// that names an open tool block may close one — otherwise a text
+			// block's stop would close the most recent tool block and dispatch
+			// it with partial arguments. The Responses API carries no index, but
+			// its block is at 0, so 0 == 0 matches without a fallback.
+			if b := byIdx[ev.ToolIndex]; b != nil {
 				b.closed = true
-			} else if last != nil {
-				last.closed = true
 			}
 			if !flush() {
 				return asst, exec, "", nil, true, false
@@ -920,6 +931,10 @@ func (l *loop) streamAndExecute(schemas []llm.ToolSchema) (asst llm.Message, exe
 				}
 			}
 			b := &toolBlock{idx: ev.ToolIndex, id: ev.ToolID, name: ev.ToolName}
+			if o := orphan[ev.ToolIndex]; o != nil {
+				b.buf.WriteString(o.String())
+				delete(orphan, ev.ToolIndex)
+			}
 			byIdx[ev.ToolIndex] = b
 			open = append(open, b)
 			last = b

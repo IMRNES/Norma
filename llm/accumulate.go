@@ -16,7 +16,11 @@ type Accumulator struct {
 	// toolPos maps a provider-assigned StreamEvent.ToolIndex to its position in
 	// toolSigs, so a signature frame naming index 0 lands on call 0 even after
 	// call 1 has started.
-	toolPos    map[int]int
+	toolPos map[int]int
+	// orphan holds argument fragments whose block has not started yet. The
+	// OpenAI parser emits no start for a chunk carrying only `arguments`, so
+	// without this the fragment is lost; it is applied when the start arrives.
+	orphan     map[int]*strings.Builder
 	textBuf    *strings.Builder
 	thinkBuf   *strings.Builder
 	thinkSig   string // signature for the current thinking block
@@ -66,20 +70,32 @@ func (a *Accumulator) Add(ev StreamEvent) {
 			a.toolPos = map[int]int{}
 		}
 		a.toolPos[ev.ToolIndex] = len(a.toolSigs) - 1
+		if o := a.orphan[ev.ToolIndex]; o != nil {
+			a.toolInputs[len(a.toolInputs)-1].WriteString(o.String())
+			delete(a.orphan, ev.ToolIndex)
+		}
 	case SEToolInputJSON:
 		// Route by the block the fragment belongs to. Anthropic opens every
 		// parallel tool_use block before streaming any of their arguments, so
 		// "the most recent block" is the wrong target: it concatenates two
 		// calls' arguments into one string ("{...}{...}") and leaves the other
-		// empty. Adapters that do not carry an index (the Responses API) keep
-		// toolPos[0] pointing at the block in flight, so the fallback preserves
-		// their previous behaviour exactly.
+		// empty. Adapters that do not carry an index (the Responses API) leave
+		// toolPos[0] pointing at the block in flight, so the lookup resolves
+		// without a fallback; a fragment naming a block that never started is
+		// dropped rather than written into another call's buffer.
 		if pos, ok := a.toolPos[ev.ToolIndex]; ok {
 			if pos >= 0 && pos < len(a.toolInputs) {
 				a.toolInputs[pos].WriteString(ev.Text)
 			}
-		} else if n := len(a.toolInputs); n > 0 {
-			a.toolInputs[n-1].WriteString(ev.Text)
+		} else {
+			// No block for this index yet: hold it until the start arrives.
+			if a.orphan == nil {
+				a.orphan = map[int]*strings.Builder{}
+			}
+			if a.orphan[ev.ToolIndex] == nil {
+				a.orphan[ev.ToolIndex] = &strings.Builder{}
+			}
+			a.orphan[ev.ToolIndex].WriteString(ev.Text)
 		}
 	case SEToolUseSignature:
 		// Prefer the provider's index; adapters that do not set one (Anthropic,

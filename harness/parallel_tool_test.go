@@ -158,3 +158,71 @@ func TestParallelToolCallsExecuteInCallOrder(t *testing.T) {
 		t.Errorf("executor order = %q, want %q (call order, not completion order)", got, want)
 	}
 }
+
+// TestNonToolBlockStopDoesNotCloseAToolCall pins that only a stop naming an open
+// tool block closes one. Anthropic emits content_block_stop for thinking and
+// text blocks too, so an index that names no open tool block must be ignored;
+// closing the most recent tool block instead dispatched it with the arguments
+// it had so far — usually none, the "missing required property" symptom.
+func TestNonToolBlockStopDoesNotCloseAToolCall(t *testing.T) {
+	var got []string
+	m := &scriptedModel{turns: [][]llm.StreamEvent{
+		{
+			{Type: llm.SEToolUseStart, ToolID: "c1", ToolName: "probe", ToolIndex: 0},
+			{Type: llm.SEToolUseStart, ToolID: "c2", ToolName: "probe", ToolIndex: 1},
+			// a text block at index 2 stops before either tool's arguments
+			{Type: llm.SEToolUseStop, ToolIndex: 2},
+			{Type: llm.SEToolInputJSON, Text: `{"command":"one"}`, ToolIndex: 0},
+			{Type: llm.SEToolUseStop, ToolIndex: 0},
+			{Type: llm.SEToolInputJSON, Text: `{"command":"two"}`, ToolIndex: 1},
+			{Type: llm.SEToolUseStop, ToolIndex: 1},
+			{Type: llm.SEMessageDelta, StopReason: "tool_use"},
+			{Type: llm.SEMessageStop},
+		},
+		textTurn("done"),
+	}}
+	in := QueryInput{
+		Messages:       []llm.Message{llm.UserText("go")},
+		Tools:          tool.NewRegistry(recordingTool(&got)),
+		PermissionMode: permission.ModeBypass,
+		WorkingDir:     t.TempDir(),
+	}
+	drain(t, in, QueryDeps{CallModel: m.call})
+	want := []string{`{"command":"one"}`, `{"command":"two"}`}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("executor received %q, want %q (a text block's stop must not close a tool call)", got, want)
+	}
+}
+
+// TestArgumentsBeforeTheirStartStillReachTheCall pins that a fragment naming an
+// index whose block has not opened is held for that block rather than written
+// into another call's buffer. The OpenAI parser emits no start for a chunk
+// carrying only `arguments`, and falling back to the newest open block put one
+// call's arguments on another — the concatenation defect again.
+func TestArgumentsBeforeTheirStartStillReachTheCall(t *testing.T) {
+	var got []string
+	m := &scriptedModel{turns: [][]llm.StreamEvent{
+		{
+			{Type: llm.SEToolUseStart, ToolID: "c1", ToolName: "probe", ToolIndex: 0},
+			{Type: llm.SEToolInputJSON, Text: `{"command":"one"}`, ToolIndex: 0},
+			{Type: llm.SEToolUseStop, ToolIndex: 0},
+			{Type: llm.SEToolInputJSON, Text: `{"command":"two"}`, ToolIndex: 1},
+			{Type: llm.SEToolUseStart, ToolID: "c2", ToolName: "probe", ToolIndex: 1},
+			{Type: llm.SEToolUseStop, ToolIndex: 1},
+			{Type: llm.SEMessageDelta, StopReason: "tool_use"},
+			{Type: llm.SEMessageStop},
+		},
+		textTurn("done"),
+	}}
+	in := QueryInput{
+		Messages:       []llm.Message{llm.UserText("go")},
+		Tools:          tool.NewRegistry(recordingTool(&got)),
+		PermissionMode: permission.ModeBypass,
+		WorkingDir:     t.TempDir(),
+	}
+	drain(t, in, QueryDeps{CallModel: m.call})
+	want := []string{`{"command":"one"}`, `{"command":"two"}`}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("executor received %q, want %q (a fragment must not land on another call)", got, want)
+	}
+}
