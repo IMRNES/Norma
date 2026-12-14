@@ -1,7 +1,7 @@
 package harness
 
 import (
-	"encoding/json"
+	"fmt"
 	"testing"
 
 	"github.com/Autumn-27/norma/llm"
@@ -34,25 +34,28 @@ func parallelToolTurn(calls ...[3]string) []llm.StreamEvent {
 	return evs
 }
 
-// TestParallelToolCallsKeepTheirOwnArguments is the regression test for the
-// defect that produced the two dominant production tool errors:
+// TestParallelToolCallsReachTheExecutorWithTheirOwnArguments is the regression
+// test for the defect behind the two dominant production tool errors:
 //
 //	invalid character '{' after top-level value   (two calls' JSON concatenated)
 //	missing required property "…"                 (a call dispatched with "{}")
 //
-// Before the per-index buffers, the first block's arguments were written into
-// the second block's buffer and the first block was dispatched empty.
-func TestParallelToolCallsKeepTheirOwnArguments(t *testing.T) {
+// It asserts on what the tool executor actually received (recordingTool), not
+// on Terminal.Messages: the accumulator keeps the right arguments even when the
+// harness dispatches the wrong payload, so a term.Messages assertion passes
+// against the broken loop and proves nothing.
+func TestParallelToolCallsReachTheExecutorWithTheirOwnArguments(t *testing.T) {
+	var got []string
 	m := &scriptedModel{turns: [][]llm.StreamEvent{
 		parallelToolTurn(
-			[3]string{"c1", "Bash", `{"command":"echo one"}`},
-			[3]string{"c2", "Bash", `{"command":"echo two"}`},
+			[3]string{"c1", "probe", `{"command":"echo one"}`},
+			[3]string{"c2", "probe", `{"command":"echo two"}`},
 		),
 		textTurn("done"),
 	}}
 	in := QueryInput{
 		Messages:       []llm.Message{llm.UserText("go")},
-		Tools:          tool.NewRegistry(tool.NewBash()),
+		Tools:          tool.NewRegistry(recordingTool(&got)),
 		PermissionMode: permission.ModeBypass,
 		WorkingDir:     t.TempDir(),
 	}
@@ -61,97 +64,97 @@ func TestParallelToolCallsKeepTheirOwnArguments(t *testing.T) {
 		t.Fatalf("terminal=%+v", term)
 	}
 
-	// The assistant turn must carry both tool_use blocks, each with its own
-	// complete, valid arguments.
-	var got []llm.ContentBlock
-	for _, msg := range term.Messages {
-		for _, b := range msg.Content {
-			if b.Type == llm.BlockToolUse {
-				got = append(got, b)
-			}
-		}
-	}
-	if len(got) != 2 {
-		t.Fatalf("tool_use blocks = %d, want 2: %+v", len(got), got)
-	}
 	want := []string{`{"command":"echo one"}`, `{"command":"echo two"}`}
-	for i, b := range got {
-		if b.ID != []string{"c1", "c2"}[i] {
-			t.Errorf("block %d id = %q, want %q", i, b.ID, []string{"c1", "c2"}[i])
-		}
-		var v any
-		if err := json.Unmarshal(b.Input, &v); err != nil {
-			t.Fatalf("block %d input is not valid JSON (%v): %s", i, err, b.Input)
-		}
-		if string(b.Input) != want[i] {
-			t.Errorf("block %d input = %s, want %s", i, b.Input, want[i])
-		}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("executor received %q, want %q", got, want)
 	}
 }
 
-// TestParallelToolCallsRunInCallOrder guards the ordering the flush queue
-// preserves: even though block 1's arguments may complete first, tools must be
-// dispatched in the order the model opened them.
-func TestParallelToolCallsRunInCallOrder(t *testing.T) {
+// TestSingleToolCallReachesTheExecutorUnchanged pins the pre-existing
+// single-call path: an adapter that never emits SEToolUseStop (the Responses
+// API, Gemini's compatibility endpoint) must still dispatch its one call with
+// full arguments.
+func TestSingleToolCallReachesTheExecutorUnchanged(t *testing.T) {
+	var got []string
 	m := &scriptedModel{turns: [][]llm.StreamEvent{
-		parallelToolTurn(
-			[3]string{"c1", "Bash", `{"command":"echo one"}`},
-			[3]string{"c2", "Bash", `{"command":"echo two"}`},
-		),
+		toolTurn("c1", "probe", `{"command":"echo hi"}`),
 		textTurn("done"),
 	}}
 	in := QueryInput{
 		Messages:       []llm.Message{llm.UserText("go")},
-		Tools:          tool.NewRegistry(tool.NewBash()),
+		Tools:          tool.NewRegistry(recordingTool(&got)),
 		PermissionMode: permission.ModeBypass,
 		WorkingDir:     t.TempDir(),
 	}
-	term := drain(t, in, QueryDeps{CallModel: m.call})
-
-	// Tool results are appended in dispatch order; each must answer its own call.
-	var resultIDs []string
-	for _, msg := range term.Messages {
-		for _, b := range msg.Content {
-			if b.Type == llm.BlockToolResult {
-				resultIDs = append(resultIDs, b.ToolUseID)
-			}
-		}
-	}
-	if len(resultIDs) != 2 {
-		t.Fatalf("tool results = %d, want 2: %+v", len(resultIDs), resultIDs)
-	}
-	if resultIDs[0] != "c1" || resultIDs[1] != "c2" {
-		t.Errorf("result order = %v, want [c1 c2]", resultIDs)
+	drain(t, in, QueryDeps{CallModel: m.call})
+	if len(got) != 1 || got[0] != `{"command":"echo hi"}` {
+		t.Fatalf("executor received %q, want one call with its arguments", got)
 	}
 }
 
-// TestSingleToolCallUnchanged pins the pre-existing single-call path: an
-// adapter that never emits SEToolUseStop (the Responses API, Gemini's
-// compatibility endpoint) must still dispatch its one call with full arguments.
-func TestSingleToolCallUnchanged(t *testing.T) {
+// TestIndexlessAdapterReachesTheExecutor covers the Responses API shape: every
+// start and every argument delta carries no index (all zero) and the blocks are
+// strictly sequential. Each call must reach the executor with its own arguments.
+func TestIndexlessAdapterReachesTheExecutor(t *testing.T) {
+	var got []string
 	m := &scriptedModel{turns: [][]llm.StreamEvent{
-		toolTurn("c1", "Bash", `{"command":"echo hi"}`),
+		{
+			{Type: llm.SEToolUseStart, ToolID: "c1", ToolName: "probe"},
+			{Type: llm.SEToolInputJSON, Text: `{"command":`},
+			{Type: llm.SEToolInputJSON, Text: `"echo one"}`},
+			{Type: llm.SEToolUseStop},
+			{Type: llm.SEToolUseStart, ToolID: "c2", ToolName: "probe"},
+			{Type: llm.SEToolInputJSON, Text: `{"command":"echo two"}`},
+			{Type: llm.SEToolUseStop},
+			{Type: llm.SEMessageDelta, StopReason: "tool_use"},
+			{Type: llm.SEMessageStop},
+		},
 		textTurn("done"),
 	}}
 	in := QueryInput{
 		Messages:       []llm.Message{llm.UserText("go")},
-		Tools:          tool.NewRegistry(tool.NewBash()),
+		Tools:          tool.NewRegistry(recordingTool(&got)),
 		PermissionMode: permission.ModeBypass,
 		WorkingDir:     t.TempDir(),
 	}
-	term := drain(t, in, QueryDeps{CallModel: m.call})
-	var got []llm.ContentBlock
-	for _, msg := range term.Messages {
-		for _, b := range msg.Content {
-			if b.Type == llm.BlockToolUse {
-				got = append(got, b)
-			}
-		}
+	drain(t, in, QueryDeps{CallModel: m.call})
+	want := []string{`{"command":"echo one"}`, `{"command":"echo two"}`}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("executor received %q, want %q", got, want)
 	}
-	if len(got) != 1 {
-		t.Fatalf("tool_use blocks = %d, want 1", len(got))
+}
+
+// TestParallelToolCallsExecuteInCallOrder pins that dispatch follows the order
+// the model opened the blocks, even when a later block's arguments complete
+// first — the property the flush queue exists to preserve.
+func TestParallelToolCallsExecuteInCallOrder(t *testing.T) {
+	var got []string
+	m := &scriptedModel{turns: [][]llm.StreamEvent{
+		{
+			{Type: llm.SEToolUseStart, ToolID: "c1", ToolName: "probe", ToolIndex: 0},
+			{Type: llm.SEToolUseStart, ToolID: "c2", ToolName: "probe", ToolIndex: 1},
+			{Type: llm.SEToolUseStart, ToolID: "c3", ToolName: "probe", ToolIndex: 2},
+			// block 2's arguments complete first, then block 0, then block 1
+			{Type: llm.SEToolInputJSON, Text: `{"command":"three"}`, ToolIndex: 2},
+			{Type: llm.SEToolUseStop, ToolIndex: 2},
+			{Type: llm.SEToolInputJSON, Text: `{"command":"one"}`, ToolIndex: 0},
+			{Type: llm.SEToolUseStop, ToolIndex: 0},
+			{Type: llm.SEToolInputJSON, Text: `{"command":"two"}`, ToolIndex: 1},
+			{Type: llm.SEToolUseStop, ToolIndex: 1},
+			{Type: llm.SEMessageDelta, StopReason: "tool_use"},
+			{Type: llm.SEMessageStop},
+		},
+		textTurn("done"),
+	}}
+	in := QueryInput{
+		Messages:       []llm.Message{llm.UserText("go")},
+		Tools:          tool.NewRegistry(recordingTool(&got)),
+		PermissionMode: permission.ModeBypass,
+		WorkingDir:     t.TempDir(),
 	}
-	if string(got[0].Input) != `{"command":"echo hi"}` {
-		t.Errorf("input = %s", got[0].Input)
+	drain(t, in, QueryDeps{CallModel: m.call})
+	want := []string{`{"command":"one"}`, `{"command":"two"}`, `{"command":"three"}`}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("executor order = %q, want %q (call order, not completion order)", got, want)
 	}
 }
